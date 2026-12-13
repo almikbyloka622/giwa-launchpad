@@ -60,6 +60,16 @@ function toSafeBigInt(val: unknown, fallback = 0n): bigint {
   return fallback;
 }
 
+function normalizeDecimals(raw: unknown): number {
+  const num = Number(raw ?? LAUNCH_TOKEN_DECIMALS);
+  if (!Number.isInteger(num) || num < 0 || num > 9) {
+    throw new Error(
+      'launch.tokenDecimals must be an unsigned integer no greater than 9'
+    );
+  }
+  return num;
+}
+
 export const publicClient = createPublicClient({
   chain: giwaSepolia,
   transport: http(GIWA_RPC_URL),
@@ -158,10 +168,7 @@ export async function planRegisterConfig(params: {
     const sdkAny = AmmoraSDK as Record<string, any>;
     const deployment = inspectAmmoraDeployment();
 
-    const decimals = Math.min(
-      9,
-      Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-    );
+    const decimals = normalizeDecimals(params.tokenDecimals);
     const totalSupplyRaw = parseUnits(
       params.totalSupplyTokens || '1000000000',
       decimals
@@ -215,18 +222,34 @@ export async function planCreateLaunch(params: {
 }): Promise<TxPlan> {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
-  const decimals = Math.min(
-    9,
-    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-  );
+  const decimals = normalizeDecimals(params.tokenDecimals);
 
   const rawIdStr = params.configId.trim();
   const parsedConfigId = /^\d+$/.test(rawIdStr) ? BigInt(rawIdStr) : 0n;
 
-  // Проверяем, есть ли у SDK готовый метод на ALCClient / connected-клиентах
-  const candidatePayloads: Array<{ label: string; input: Record<string, any> }> = [
+  if (typeof sdkAny.buildCreateAmmoraV4Launch !== 'function') {
+    throw new Error(
+      'buildCreateAmmoraV4Launch not found in @ammora-protocol/sdk.'
+    );
+  }
+
+  const payloads: Array<{ label: string; input: Record<string, any> }> = [
     {
-      label: 'flat-bigint',
+      label: 'launch-object',
+      input: {
+        chainId: GIWA_CHAIN_ID,
+        creator: params.creator,
+        configId: parsedConfigId,
+        launch: {
+          name: params.name,
+          symbol: params.symbol,
+          metadataUri: params.metadataUri,
+          tokenDecimals: decimals,
+        },
+      },
+    },
+    {
+      label: 'flat-object',
       input: {
         chainId: GIWA_CHAIN_ID,
         creator: params.creator,
@@ -237,52 +260,33 @@ export async function planCreateLaunch(params: {
         tokenDecimals: decimals,
       },
     },
-    {
-      label: 'nested-launch-and-token',
-      input: {
-        chainId: GIWA_CHAIN_ID,
-        account: params.creator,
-        creator: params.creator,
-        configId: parsedConfigId,
-        token: {
-          name: params.name,
-          symbol: params.symbol,
-          decimals,
-          metadataUri: params.metadataUri,
-        },
-        launch: {
-          name: params.name,
-          symbol: params.symbol,
-          tokenDecimals: decimals,
-          decimals,
-          metadataUri: params.metadataUri,
-          creator: params.creator,
-        },
-      },
-    },
   ];
 
   let lastError: unknown;
 
-  if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
-    for (const candidate of candidatePayloads) {
-      try {
-        const built = await sdkAny.buildCreateAmmoraV4Launch(candidate.input);
-        console.log(`buildCreateAmmoraV4Launch [${candidate.label}] result:`, built);
+  for (const candidate of payloads) {
+    try {
+      const built = await sdkAny.buildCreateAmmoraV4Launch(candidate.input);
+      console.log(
+        `buildCreateAmmoraV4Launch [${candidate.label}] result:`,
+        built
+      );
 
-        const txObj = built?.tx ?? built?.transaction ?? built ?? {};
-        return {
-          title: `Launch Token ${params.name} (${params.symbol})`,
-          description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
-          to: (txObj.to || built?.to || deployment.launchFactoryAddress) as Address,
-          data: (txObj.data || built?.data || '0x') as Hex,
-          value: toSafeBigInt(txObj.value ?? built?.value, 0n),
-          expectedFeeBps: params.feeBps,
-        };
-      } catch (err) {
-        lastError = err;
-        console.warn(`buildCreateAmmoraV4Launch [${candidate.label}] failed:`, err);
-      }
+      const txObj = built?.tx ?? built?.transaction ?? built ?? {};
+      return {
+        title: `Launch Token ${params.name} (${params.symbol})`,
+        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
+        to: (txObj.to || built?.to || deployment.launchFactoryAddress) as Address,
+        data: (txObj.data || built?.data || '0x') as Hex,
+        value: toSafeBigInt(txObj.value ?? built?.value, 0n),
+        expectedFeeBps: params.feeBps,
+      };
+    } catch (err) {
+      lastError = err;
+      console.warn(
+        `buildCreateAmmoraV4Launch [${candidate.label}] failed:`,
+        err
+      );
     }
   }
 
@@ -307,10 +311,7 @@ export async function quoteAndPlanCurveTrade(params: {
 }> {
   try {
     const sdkAny = AmmoraSDK as Record<string, any>;
-    const tokenDecimals = Math.min(
-      9,
-      Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-    );
+    const tokenDecimals = normalizeDecimals(params.tokenDecimals);
 
     const inDecimals =
       params.side === 'buy' ? QUOTE_WETH_DECIMALS : tokenDecimals;
