@@ -17,6 +17,9 @@ import {
   giwaSepolia,
 } from '../config/giwaSepolia';
 
+export const LAUNCH_TOKEN_DECIMALS = 9;
+export const QUOTE_WETH_DECIMALS = 18;
+
 export interface TxPlan {
   title: string;
   description: string;
@@ -89,10 +92,6 @@ export async function switchToGiwaSepolia(): Promise<void> {
   }
 }
 
-/**
- * Читает встроенный каталог деплойментов и экспорты @ammora-protocol/sdk
- * для GIWA Sepolia (chainId 91342).
- */
 export function inspectAmmoraDeployment(): DeploymentSummary {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const catalog =
@@ -131,9 +130,6 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
   };
 }
 
-/**
- * Готовит план регистрации Config для оператора лаунчпада (без отправки в сеть).
- */
 export async function planRegisterConfig(params: {
   owner: Address;
   partnerFeeRecipient: Address;
@@ -141,12 +137,23 @@ export async function planRegisterConfig(params: {
   ownerFeeBps: number;
   totalSupplyTokens: string;
   graduationTargetEth: string;
+  tokenDecimals?: number;
 }): Promise<TxPlan> {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
 
-  const totalSupplyRaw = parseUnits(params.totalSupplyTokens || '1000000000', 18);
-  const graduationTargetRaw = parseUnits(params.graduationTargetEth || '2', 18);
+  const decimals = Math.min(
+    9,
+    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
+  );
+  const totalSupplyRaw = parseUnits(
+    params.totalSupplyTokens || '1000000000',
+    decimals
+  );
+  const graduationTargetRaw = parseUnits(
+    params.graduationTargetEth || '2',
+    QUOTE_WETH_DECIMALS
+  );
 
   if (typeof sdkAny.buildCreateAmmoraV4Config === 'function') {
     const built = await sdkAny.buildCreateAmmoraV4Config({
@@ -155,13 +162,14 @@ export async function planRegisterConfig(params: {
       partnerFeeRecipient: params.partnerFeeRecipient,
       partnerLpRecipient: params.partnerLpRecipient,
       partnerFeeBps: params.ownerFeeBps,
+      tokenDecimals: decimals,
       totalSupply: totalSupplyRaw,
       graduationTarget: graduationTargetRaw,
     });
 
     return {
       title: 'Регистрация Config лаунчпада (V4)',
-      description: `Владелец: ${params.owner}, комиссия: ${(params.ownerFeeBps / 100).toFixed(2)}%, цель градуации: ${params.graduationTargetEth} WETH`,
+      description: `Владелец: ${params.owner}, decimals: ${decimals}, комиссия: ${(params.ownerFeeBps / 100).toFixed(2)}%, цель градуации: ${params.graduationTargetEth} WETH`,
       to: (built.to || deployment.registryAddress) as Address,
       data: (built.data || '0x') as Hex,
       value: BigInt(built.value || 0),
@@ -174,9 +182,6 @@ export async function planRegisterConfig(params: {
   );
 }
 
-/**
- * Готовит план создания токена по зарегистрированному Config ID.
- */
 export async function planCreateLaunch(params: {
   creator: Address;
   configId: string;
@@ -184,9 +189,14 @@ export async function planCreateLaunch(params: {
   symbol: string;
   metadataUri: string;
   feeBps: number;
+  tokenDecimals?: number;
 }): Promise<TxPlan> {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
+  const decimals = Math.min(
+    9,
+    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
+  );
 
   if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
     const built = await sdkAny.buildCreateAmmoraV4Launch({
@@ -196,11 +206,15 @@ export async function planCreateLaunch(params: {
       name: params.name,
       symbol: params.symbol,
       metadataUri: params.metadataUri,
+      tokenDecimals: decimals,
+      launch: {
+        tokenDecimals: decimals,
+      },
     });
 
     return {
       title: `Выпуск токена ${params.name} (${params.symbol})`,
-      description: `Config ID: ${params.configId} · Metadata: ${params.metadataUri || 'без URI'}`,
+      description: `Config ID: ${params.configId} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'без URI'}`,
       to: (built.to || deployment.launchFactoryAddress) as Address,
       data: (built.data || '0x') as Hex,
       value: BigInt(built.value || 0),
@@ -213,9 +227,6 @@ export async function planCreateLaunch(params: {
   );
 }
 
-/**
- * Котировка и подготовка транзакции покупки/продажи на bonding curve (ALC).
- */
 export async function quoteAndPlanCurveTrade(params: {
   trader: Address;
   curveAddress: Address;
@@ -223,13 +234,25 @@ export async function quoteAndPlanCurveTrade(params: {
   amountDecimal: string;
   slippageBps: number;
   feeBps: number;
+  tokenDecimals?: number;
 }): Promise<{
   quotedOutFormatted: string;
   minOutFormatted: string;
   plan: TxPlan;
 }> {
   const sdkAny = AmmoraSDK as Record<string, any>;
-  const amountInRaw = parseUnits(params.amountDecimal, 18);
+  const tokenDecimals = Math.min(
+    9,
+    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
+  );
+
+  // При buy вход обычно в WETH (18 decimals), при sell — в запускаемом токене (<= 9 decimals)
+  const inDecimals =
+    params.side === 'buy' ? QUOTE_WETH_DECIMALS : tokenDecimals;
+  const outDecimals =
+    params.side === 'buy' ? tokenDecimals : QUOTE_WETH_DECIMALS;
+
+  const amountInRaw = parseUnits(params.amountDecimal, inDecimals);
 
   if (sdkAny.AmmoraV4LaunchCurveClient) {
     const curveClient = new sdkAny.AmmoraV4LaunchCurveClient({
@@ -261,8 +284,8 @@ export async function quoteAndPlanCurveTrade(params: {
           });
 
     return {
-      quotedOutFormatted: formatUnits(expectedOut, 18),
-      minOutFormatted: formatUnits(minOut, 18),
+      quotedOutFormatted: formatUnits(expectedOut, outDecimals),
+      minOutFormatted: formatUnits(minOut, outDecimals),
       plan: {
         title:
           params.side === 'buy'
@@ -280,9 +303,6 @@ export async function quoteAndPlanCurveTrade(params: {
   throw new Error('AmmoraV4LaunchCurveClient не найден в @ammora-protocol/sdk.');
 }
 
-/**
- * Проверка готовности к градуации и подготовка отдельной транзакции миграции в пул ликвидности.
- */
 export async function planCurveMigration(params: {
   caller: Address;
   curveAddress: Address;
@@ -312,9 +332,6 @@ export async function planCurveMigration(params: {
   throw new Error('Метод planMigrateAtBlock не найден в @ammora-protocol/sdk.');
 }
 
-/**
- * Отправка подтверждённого пользователем плана транзакции.
- */
 export async function executeConfirmedTx(
   account: Address,
   plan: TxPlan
