@@ -45,6 +45,17 @@ export interface DeploymentSummary {
   rawCatalogKeys: string[];
 }
 
+function toSafeBigInt(val: unknown, fallback = 0n): bigint {
+  if (typeof val === 'bigint') return val;
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return BigInt(Math.trunc(val));
+  }
+  if (typeof val === 'string' && val.trim() !== '') {
+    return BigInt(val.trim());
+  }
+  return fallback;
+}
+
 export const publicClient = createPublicClient({
   chain: giwaSepolia,
   transport: http(GIWA_RPC_URL),
@@ -53,7 +64,7 @@ export const publicClient = createPublicClient({
 export function getWalletClient() {
   const eth = (window as unknown as { ethereum?: any }).ethereum;
   if (!eth) {
-    throw new Error('EVM-кошелёк не найден. Установите MetaMask или Rabby.');
+    throw new Error('EVM wallet not found. Please install MetaMask or Rabby.');
   }
   return createWalletClient({
     chain: giwaSepolia,
@@ -64,7 +75,7 @@ export function getWalletClient() {
 export async function switchToGiwaSepolia(): Promise<void> {
   const eth = (window as unknown as { ethereum?: any }).ethereum;
   if (!eth) {
-    throw new Error('EVM-кошелёк не найден.');
+    throw new Error('EVM wallet not found.');
   }
   const hexChainId = `0x${GIWA_CHAIN_ID.toString(16)}`;
   try {
@@ -115,12 +126,12 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
       giwaEntry.registry ||
       giwaEntry.Registry ||
       giwaEntry.contracts?.registry ||
-      'Проверьте каталог SDK при запуске',
+      '0x0000000000000000000000000000000000000000',
     launchFactoryAddress:
       giwaEntry.launchFactory ||
       giwaEntry.LaunchFactory ||
       giwaEntry.contracts?.launchFactory ||
-      'Проверьте каталог SDK при запуске',
+      '0x0000000000000000000000000000000000000000',
     wethAddress:
       giwaEntry.weth ||
       giwaEntry.WETH ||
@@ -167,19 +178,18 @@ export async function planRegisterConfig(params: {
       graduationTarget: graduationTargetRaw,
     });
 
+    const txObj = built?.tx ?? built?.transaction ?? built ?? {};
     return {
-      title: 'Регистрация Config лаунчпада (V4)',
-      description: `Владелец: ${params.owner}, decimals: ${decimals}, комиссия: ${(params.ownerFeeBps / 100).toFixed(2)}%, цель градуации: ${params.graduationTargetEth} WETH`,
-      to: (built.to || deployment.registryAddress) as Address,
-      data: (built.data || '0x') as Hex,
-      value: BigInt(built.value || 0),
+      title: 'Register Launchpad Config (V4)',
+      description: `Owner: ${params.owner}, decimals: ${decimals}, fee: ${(params.ownerFeeBps / 100).toFixed(2)}%, graduation target: ${params.graduationTargetEth} WETH`,
+      to: (txObj.to || built?.to || deployment.registryAddress) as Address,
+      data: (txObj.data || built?.data || '0x') as Hex,
+      value: toSafeBigInt(txObj.value ?? built?.value, 0n),
       expectedFeeBps: params.ownerFeeBps,
     };
   }
 
-  throw new Error(
-    'Метод buildCreateAmmoraV4Config не найден в текущем бандле. Проверьте версию @ammora-protocol/sdk@0.4.2.'
-  );
+  throw new Error('buildCreateAmmoraV4Config not found in @ammora-protocol/sdk.');
 }
 
 export async function planCreateLaunch(params: {
@@ -198,11 +208,15 @@ export async function planCreateLaunch(params: {
     Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
   );
 
+  const parsedConfigId = /^\d+$/.test(params.configId.trim())
+    ? BigInt(params.configId.trim())
+    : 0n;
+
   if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
     const built = await sdkAny.buildCreateAmmoraV4Launch({
       chainId: GIWA_CHAIN_ID,
       creator: params.creator,
-      configId: BigInt(params.configId),
+      configId: parsedConfigId,
       name: params.name,
       symbol: params.symbol,
       metadataUri: params.metadataUri,
@@ -212,19 +226,18 @@ export async function planCreateLaunch(params: {
       },
     });
 
+    const txObj = built?.tx ?? built?.transaction ?? built ?? {};
     return {
-      title: `Выпуск токена ${params.name} (${params.symbol})`,
-      description: `Config ID: ${params.configId} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'без URI'}`,
-      to: (built.to || deployment.launchFactoryAddress) as Address,
-      data: (built.data || '0x') as Hex,
-      value: BigInt(built.value || 0),
+      title: `Launch Token ${params.name} (${params.symbol})`,
+      description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
+      to: (txObj.to || built?.to || deployment.launchFactoryAddress) as Address,
+      data: (txObj.data || built?.data || '0x') as Hex,
+      value: toSafeBigInt(txObj.value ?? built?.value, 0n),
       expectedFeeBps: params.feeBps,
     };
   }
 
-  throw new Error(
-    'Метод buildCreateAmmoraV4Launch не найден в текущем бандле.'
-  );
+  throw new Error('buildCreateAmmoraV4Launch not found in @ammora-protocol/sdk.');
 }
 
 export async function quoteAndPlanCurveTrade(params: {
@@ -246,7 +259,6 @@ export async function quoteAndPlanCurveTrade(params: {
     Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
   );
 
-  // При buy вход обычно в WETH (18 decimals), при sell — в запускаемом токене (<= 9 decimals)
   const inDecimals =
     params.side === 'buy' ? QUOTE_WETH_DECIMALS : tokenDecimals;
   const outDecimals =
@@ -266,9 +278,12 @@ export async function quoteAndPlanCurveTrade(params: {
         ? await curveClient.quoteBuy({ amountIn: amountInRaw })
         : await curveClient.quoteSell({ amountIn: amountInRaw });
 
-    const expectedOut = BigInt(quote.amountOut ?? quote.outputAmount ?? 0n);
+    const expectedOut = toSafeBigInt(
+      quote?.amountOut ?? quote?.outputAmount ?? quote?.outAmount,
+      0n
+    );
     const minOut =
-      (expectedOut * BigInt(10000 - params.slippageBps)) / 10000n;
+      (expectedOut * BigInt(Math.max(0, 10000 - params.slippageBps))) / 10000n;
 
     const tx =
       params.side === 'buy'
@@ -283,24 +298,25 @@ export async function quoteAndPlanCurveTrade(params: {
             minAmountOut: minOut,
           });
 
+    const txObj = tx?.tx ?? tx?.transaction ?? tx ?? {};
     return {
       quotedOutFormatted: formatUnits(expectedOut, outDecimals),
       minOutFormatted: formatUnits(minOut, outDecimals),
       plan: {
         title:
           params.side === 'buy'
-            ? `Покупка на кривой (${params.amountDecimal} WETH/ETH)`
-            : `Продажа на кривой (${params.amountDecimal} токенов)`,
-        description: `Кривая: ${params.curveAddress} · Slippage: ${(params.slippageBps / 100).toFixed(2)}%`,
-        to: (tx.to || params.curveAddress) as Address,
-        data: (tx.data || '0x') as Hex,
-        value: BigInt(tx.value || 0),
+            ? `Buy on Curve (${params.amountDecimal} input)`
+            : `Sell on Curve (${params.amountDecimal} tokens)`,
+        description: `Curve: ${params.curveAddress} · Slippage: ${(params.slippageBps / 100).toFixed(2)}%`,
+        to: (txObj.to || tx?.to || params.curveAddress) as Address,
+        data: (txObj.data || tx?.data || '0x') as Hex,
+        value: toSafeBigInt(txObj.value ?? tx?.value, 0n),
         expectedFeeBps: params.feeBps,
       },
     };
   }
 
-  throw new Error('AmmoraV4LaunchCurveClient не найден в @ammora-protocol/sdk.');
+  throw new Error('AmmoraV4LaunchCurveClient not found in @ammora-protocol/sdk.');
 }
 
 export async function planCurveMigration(params: {
@@ -319,17 +335,18 @@ export async function planCurveMigration(params: {
       blockNumber,
     });
 
+    const txObj = migration?.tx ?? migration?.transaction ?? migration ?? {};
     return {
-      title: 'Миграция кривой в пул ликвидности (Graduation)',
-      description: `ALC кривая: ${params.curveAddress} · Блок проверки: ${blockNumber.toString()}`,
-      to: (migration.to || params.curveAddress) as Address,
-      data: (migration.data || '0x') as Hex,
-      value: BigInt(migration.value || 0),
+      title: 'Migrate Curve to Liquidity Pool (Graduation)',
+      description: `ALC Curve: ${params.curveAddress} · Block: ${blockNumber.toString()}`,
+      to: (txObj.to || migration?.to || params.curveAddress) as Address,
+      data: (txObj.data || migration?.data || '0x') as Hex,
+      value: toSafeBigInt(txObj.value ?? migration?.value, 0n),
       expectedFeeBps: params.feeBps,
     };
   }
 
-  throw new Error('Метод planMigrateAtBlock не найден в @ammora-protocol/sdk.');
+  throw new Error('planMigrateAtBlock not found in @ammora-protocol/sdk.');
 }
 
 export async function executeConfirmedTx(
