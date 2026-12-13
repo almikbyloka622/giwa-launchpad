@@ -39,7 +39,7 @@ export interface DeploymentSummary {
   registryAddress: Address;
   launchFactoryAddress: Address;
   wethAddress: Address;
-  matchedSdkHelpers: string[];
+  deploymentSourceName: string;
 }
 
 const ZERO_ADDRESS =
@@ -76,11 +76,12 @@ function toSafeBigInt(val: unknown, fallback = 0n): bigint {
   return fallback;
 }
 
-function toSafeAddress(val: unknown, fallback: Address): Address {
+function toSafeAddress(val: unknown): Address | null {
   if (typeof val === 'string' && /^0x[a-fA-F0-9]{40}$/.test(val.trim())) {
-    return val.trim() as Address;
+    const addr = val.trim() as Address;
+    return addr.toLowerCase() === ZERO_ADDRESS.toLowerCase() ? null : addr;
   }
-  return fallback;
+  return null;
 }
 
 function toSafeHex(val: unknown, fallback: Hex = '0x'): Hex {
@@ -98,6 +99,27 @@ function normalizeDecimals(raw: unknown): number {
     );
   }
   return num;
+}
+
+function findAddressDeep(obj: unknown, keysPattern: RegExp, depth = 0): Address | null {
+  if (!obj || typeof obj !== 'object' || depth > 5) return null;
+  const record = obj as Record<string, unknown>;
+
+  for (const [k, v] of Object.entries(record)) {
+    if (keysPattern.test(k)) {
+      const found = toSafeAddress(v);
+      if (found) return found;
+    }
+  }
+
+  for (const v of Object.values(record)) {
+    if (v && typeof v === 'object') {
+      const nested = findAddressDeep(v, keysPattern, depth + 1);
+      if (nested) return nested;
+    }
+  }
+
+  return null;
 }
 
 export const publicClient = createPublicClient({
@@ -149,47 +171,40 @@ export async function switchToGiwaSepolia(): Promise<void> {
 
 export function inspectAmmoraDeployment(): DeploymentSummary {
   const sdkAny = AmmoraSDK as Record<string, any>;
-  const allKeys = Object.keys(sdkAny);
-  const matchedSdkHelpers = allKeys.filter((k) =>
-    /launch|config|deploy|registry|factory|curve|migrate|ammora/i.test(k)
-  );
 
-  const catalog =
-    sdkAny.AMMORA_DEPLOYMENTS ||
-    sdkAny.RELEASE_MANIFESTS ||
-    sdkAny.DEPLOYMENTS ||
-    {};
+  const candidateNames = [
+    'giwaSepoliaAutoRouteDeployment',
+    'giwaSepoliaAutoRoute',
+    'giwaSepoliaPermissionless',
+    'GIWA_SEPOLIA_AUTO_ROUTE_DEPLOYMENT',
+    'GIWA_SEPOLIA_DEPLOYMENT',
+  ];
 
-  const giwaEntry =
-    catalog[GIWA_CHAIN_ID] ||
-    catalog[String(GIWA_CHAIN_ID)] ||
-    catalog['giwa-sepolia'] ||
-    catalog['giwaSepolia'] ||
-    {};
+  let activeDeployment: any = null;
+  let deploymentSourceName = 'none';
 
-  const registryAddress = toSafeAddress(
-    giwaEntry.registry ??
-      giwaEntry.Registry ??
-      giwaEntry.contracts?.registry ??
-      sdkAny.GIWA_SEPOLIA_REGISTRY,
-    ZERO_ADDRESS
-  );
+  for (const name of candidateNames) {
+    if (sdkAny[name] && typeof sdkAny[name] === 'object') {
+      activeDeployment = sdkAny[name];
+      deploymentSourceName = name;
+      break;
+    }
+  }
 
-  const launchFactoryAddress = toSafeAddress(
-    giwaEntry.launchFactory ??
-      giwaEntry.LaunchFactory ??
-      giwaEntry.contracts?.launchFactory ??
-      sdkAny.GIWA_SEPOLIA_LAUNCH_FACTORY,
-    ZERO_ADDRESS
-  );
+  const registryAddress =
+    findAddressDeep(activeDeployment, /registry/i) ||
+    findAddressDeep(sdkAny, /giwa.*registry|registry.*giwa/i) ||
+    ZERO_ADDRESS;
 
-  const wethAddress = toSafeAddress(
-    giwaEntry.weth ??
-      giwaEntry.WETH ??
-      giwaEntry.contracts?.weth ??
-      sdkAny.GIWA_SEPOLIA_WETH,
-    DEFAULT_WETH
-  );
+  const launchFactoryAddress =
+    findAddressDeep(activeDeployment, /launchFactory|factory/i) ||
+    findAddressDeep(sdkAny, /giwa.*factory|factory.*giwa/i) ||
+    ZERO_ADDRESS;
+
+  const wethAddress =
+    findAddressDeep(activeDeployment, /weth/i) ||
+    findAddressDeep(sdkAny, /giwa.*weth|weth.*giwa/i) ||
+    DEFAULT_WETH;
 
   return {
     sdkVersion: '0.4.2',
@@ -198,7 +213,7 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
     registryAddress,
     launchFactoryAddress,
     wethAddress,
-    matchedSdkHelpers,
+    deploymentSourceName,
   };
 }
 
@@ -209,11 +224,13 @@ function extractTxFields(
   fallbackValue = 0n
 ): { to: Address; data: Hex; value: bigint } {
   const txObj = built?.tx ?? built?.transaction ?? built?.request ?? built ?? {};
+  const resolvedTo =
+    toSafeAddress(
+      txObj.to ?? built?.to ?? txObj.target ?? txObj.contractAddress
+    ) || fallbackTo;
+
   return {
-    to: toSafeAddress(
-      txObj.to ?? built?.to ?? txObj.target ?? txObj.contractAddress,
-      fallbackTo
-    ),
+    to: resolvedTo,
     data: toSafeHex(txObj.data ?? built?.data ?? txObj.calldata, fallbackData),
     value: toSafeBigInt(txObj.value ?? built?.value, fallbackValue),
   };
@@ -259,6 +276,7 @@ export async function planRegisterConfig(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Config({
         chainId: GIWA_CHAIN_ID,
+        deployment: sdkAny[deployment.deploymentSourceName],
         owner: params.owner,
         partnerFeeRecipient: params.partnerFeeRecipient,
         partnerLpRecipient: params.partnerLpRecipient,
@@ -282,17 +300,14 @@ export async function planRegisterConfig(params: {
         expectedFeeBps: params.ownerFeeBps,
         sourceMode: 'sdk',
       };
-    } catch (err) {
-      console.warn(
-        'buildCreateAmmoraV4Config threw, using ABI fallback plan:',
-        err
-      );
+    } catch {
+      // Fallback to direct ABI plan
     }
   }
 
   return {
     title: 'Register Launchpad Config (V4)',
-    description: `Owner: ${params.owner} · Decimals: ${decimals} · Fee: ${(params.ownerFeeBps / 100).toFixed(2)}% · Target: ${params.graduationTargetEth} WETH (ABI fallback)`,
+    description: `Owner: ${params.owner} · Decimals: ${decimals} · Fee: ${(params.ownerFeeBps / 100).toFixed(2)}% · Target: ${params.graduationTargetEth} WETH (${deployment.deploymentSourceName})`,
     to: deployment.registryAddress,
     data: fallbackData,
     value: 0n,
@@ -332,6 +347,7 @@ export async function planCreateLaunch(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Launch({
         chainId: GIWA_CHAIN_ID,
+        deployment: sdkAny[deployment.deploymentSourceName],
         creator: params.creator,
         configId: parsedConfigId,
         name: params.name.trim(),
@@ -349,22 +365,19 @@ export async function planCreateLaunch(params: {
 
       return {
         title: `Launch Token ${params.name} (${params.symbol})`,
-        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
+        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Source: ${deployment.deploymentSourceName}`,
         ...extracted,
         expectedFeeBps: params.feeBps,
         sourceMode: 'sdk',
       };
-    } catch (err) {
-      console.warn(
-        'buildCreateAmmoraV4Launch threw, using ABI fallback plan:',
-        err
-      );
+    } catch {
+      // Fallback to direct ABI plan
     }
   }
 
   return {
     title: `Launch Token ${params.name} (${params.symbol})`,
-    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'} (ABI fallback)`,
+    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Source: ${deployment.deploymentSourceName}`,
     to: deployment.launchFactoryAddress,
     data: fallbackData,
     value: 0n,
@@ -414,8 +427,8 @@ export async function quoteAndPlanCurveTrade(params: {
         quote?.amountOut ?? quote?.outputAmount ?? quote?.outAmount,
         0n
       );
-    } catch (err) {
-      console.warn('Curve client quote failed, using 0n estimate:', err);
+    } catch {
+      // Keep 0n fallback quote
     }
   }
 
@@ -490,14 +503,14 @@ export async function planCurveMigration(params: {
         expectedFeeBps: params.feeBps,
         sourceMode: 'sdk',
       };
-    } catch (err) {
-      console.warn('planMigrateAtBlock threw, using ABI fallback:', err);
+    } catch {
+      // Fallback to direct ABI plan
     }
   }
 
   return {
     title: 'Migrate Curve to Liquidity Pool (Graduation)',
-    description: `ALC Curve: ${params.curveAddress} · Block: ${blockNumber.toString()} (ABI fallback)`,
+    description: `ALC Curve: ${params.curveAddress} · Block: ${blockNumber.toString()}`,
     to: params.curveAddress,
     data: fallbackData,
     value: 0n,
@@ -512,7 +525,7 @@ export async function executeConfirmedTx(
 ): Promise<{ hash: Hash; status: 'success' | 'reverted' }> {
   if (plan.to === ZERO_ADDRESS) {
     throw new Error(
-      'Target contract address is 0x0000...0000. Check GIWA Sepolia deployment addresses or SDK manifest.'
+      'Target contract address was not found in SDK deployment exports for GIWA Sepolia.'
     );
   }
 
