@@ -55,7 +55,7 @@ const GIWA_SEPOLIA_LAUNCH_FACTORY = (import.meta.env
   '0x35353a2Dab7426EcCAe6f5FB267702a542ab68fA') as Address;
 
 const LAUNCH_FACTORY_ABI = parseAbi([
-  'function createLaunchAndCall(uint256 configId, string name, string symbol, string metadataUri, bytes callData) external payable returns (address)',
+  'function createLaunch(string name, string symbol, string metadataURI, uint256 configId) external payable returns (address token, address curve)',
 ]);
 
 const REGISTRY_CONFIG_ABI = parseAbi([
@@ -156,8 +156,7 @@ export async function switchToGiwaSepolia(): Promise<void> {
 }
 
 export function inspectAmmoraDeployment(): DeploymentSummary {
-  const registryAddress =
-    toSafeAddress(GIWA_SEPOLIA_REGISTRY) || ZERO_ADDRESS;
+  const registryAddress = toSafeAddress(GIWA_SEPOLIA_REGISTRY) || ZERO_ADDRESS;
   const launchFactoryAddress =
     toSafeAddress(GIWA_SEPOLIA_LAUNCH_FACTORY) || ZERO_ADDRESS;
 
@@ -282,66 +281,26 @@ export async function planCreateLaunch(params: {
   feeBps: number;
   tokenDecimals?: number;
 }): Promise<TxPlan> {
-  const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
   const decimals = normalizeDecimals(params.tokenDecimals);
 
   const rawId = params.configId.trim();
   const parsedConfigId = /^\d+$/.test(rawId) ? BigInt(rawId) : 0n;
+  const cleanName = params.name.trim();
+  const cleanSymbol = params.symbol.trim().toUpperCase();
+  const cleanUri = params.metadataUri.trim();
 
-  const fallbackData = encodeFunctionData({
+  const data = encodeFunctionData({
     abi: LAUNCH_FACTORY_ABI,
-    functionName: 'createLaunchAndCall',
-    args: [
-      parsedConfigId,
-      params.name.trim(),
-      params.symbol.trim().toUpperCase(),
-      params.metadataUri.trim(),
-      '0x',
-    ],
+    functionName: 'createLaunch',
+    args: [cleanName, cleanSymbol, cleanUri, parsedConfigId],
   });
 
-  if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
-    try {
-      const built = await sdkAny.buildCreateAmmoraV4Launch({
-        chainId: GIWA_CHAIN_ID,
-        registry: deployment.registryAddress,
-        configRegistry: deployment.registryAddress,
-        launchFactory: deployment.launchFactoryAddress,
-        factory: deployment.launchFactoryAddress,
-        creator: params.creator,
-        configId: parsedConfigId,
-        name: params.name.trim(),
-        symbol: params.symbol.trim().toUpperCase(),
-        metadataUri: params.metadataUri.trim(),
-        tokenDecimals: decimals,
-      });
-
-      const extracted = extractTxFields(
-        built,
-        deployment.launchFactoryAddress,
-        fallbackData,
-        0n
-      );
-
-      return {
-        title: `Launch Token ${params.name} (${params.symbol})`,
-        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
-        ...extracted,
-        to: deployment.launchFactoryAddress,
-        expectedFeeBps: params.feeBps,
-        sourceMode: 'sdk',
-      };
-    } catch {
-      // Fallback to direct ABI plan
-    }
-  }
-
   return {
-    title: `Launch Token ${params.name} (${params.symbol})`,
+    title: `Launch Token ${cleanName} (${cleanSymbol})`,
     description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
     to: deployment.launchFactoryAddress,
-    data: fallbackData,
+    data,
     value: 0n,
     expectedFeeBps: params.feeBps,
     sourceMode: 'direct-abi',
