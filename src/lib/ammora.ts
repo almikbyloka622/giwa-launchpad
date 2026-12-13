@@ -188,6 +188,11 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const autoRoute = sdkAny.giwaSepoliaAutoRoute;
 
+  const relevantExports = Object.keys(sdkAny).filter((k) =>
+    /segmented|factory|launch|config|giwa/i.test(k)
+  );
+  console.info('AmmoraSDK relevant exports:', relevantExports);
+
   const registryAddress =
     toSafeAddress(GIWA_SEPOLIA_REGISTRY) ||
     findAddressDeep(autoRoute, /registry/i) ||
@@ -207,9 +212,7 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
     registryAddress,
     launchFactoryAddress,
     wethAddress,
-    deploymentSourceName: autoRoute
-      ? 'giwaSepoliaAutoRoute + pinned GIWA Sepolia'
-      : 'pinned GIWA Sepolia',
+    deploymentSourceName: 'ALCSegmentedFactoryV4 (GIWA Sepolia)',
   };
 }
 
@@ -365,19 +368,19 @@ export async function planCreateLaunch(params: {
 
       return {
         title: `Launch Token ${params.name} (${params.symbol})`,
-        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
+        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · ALCSegmentedFactoryV4`,
         ...extracted,
         expectedFeeBps: params.feeBps,
         sourceMode: 'sdk',
       };
-    } catch {
-      // Fallback to direct ABI plan
+    } catch (err) {
+      console.warn('buildCreateAmmoraV4Launch fallback:', err);
     }
   }
 
   return {
     title: `Launch Token ${params.name} (${params.symbol})`,
-    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
+    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · ALCSegmentedFactoryV4 (fallback)`,
     to: deployment.launchFactoryAddress,
     data: fallbackData,
     value: 0n,
