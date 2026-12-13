@@ -47,6 +47,13 @@ const ZERO_ADDRESS =
 const DEFAULT_WETH =
   '0x4200000000000000000000000000000000000006' as Address;
 
+const GIWA_SEPOLIA_REGISTRY = (import.meta.env.VITE_GIWA_REGISTRY_ADDRESS ||
+  '0x6d043014972b87406C4757a5f2d655A24e0b0aF9') as Address;
+
+const GIWA_SEPOLIA_LAUNCH_FACTORY = (import.meta.env
+  .VITE_GIWA_LAUNCH_FACTORY_ADDRESS ||
+  '0x35353a2Dab7426EcCAe6f5FB267702a542ab68fA') as Address;
+
 const LAUNCH_FACTORY_ABI = parseAbi([
   'function createLaunchAndCall(uint256 configId, string name, string symbol, string metadataUri, bytes callData) external payable returns (address)',
 ]);
@@ -101,70 +108,6 @@ function normalizeDecimals(raw: unknown): number {
   return num;
 }
 
-function findAddressDeep(
-  obj: unknown,
-  keysPattern: RegExp,
-  depth = 0,
-  visited = new WeakSet<object>()
-): Address | null {
-  if (!obj || typeof obj !== 'object' || depth > 5) return null;
-  if (visited.has(obj)) return null;
-  visited.add(obj);
-
-  const record = obj as Record<string, unknown>;
-
-  for (const [k, v] of Object.entries(record)) {
-    if (keysPattern.test(k)) {
-      const found = toSafeAddress(v);
-      if (found) return found;
-    }
-  }
-
-  for (const v of Object.values(record)) {
-    if (v && typeof v === 'object') {
-      const nested = findAddressDeep(v, keysPattern, depth + 1, visited);
-      if (nested) return nested;
-    }
-  }
-
-  return null;
-}
-
-function resolveSdkGiwaDeployment(): { name: string; value: any } {
-  const sdkAny = AmmoraSDK as Record<string, any>;
-
-  if (typeof sdkAny.getAmmoraDeployment === 'function') {
-    for (const candidate of [
-      'giwaSepoliaPermissionless',
-      'giwaSepoliaAutoRouteDeployment',
-      'giwaSepoliaAutoRoute',
-      GIWA_CHAIN_ID,
-      String(GIWA_CHAIN_ID),
-    ]) {
-      try {
-        const res = sdkAny.getAmmoraDeployment(candidate);
-        if (res && typeof res === 'object') {
-          return { name: `getAmmoraDeployment(${String(candidate)})`, value: res };
-        }
-      } catch {
-        // Try next deployment key
-      }
-    }
-  }
-
-  for (const key of [
-    'giwaSepoliaPermissionless',
-    'giwaSepoliaAutoRouteDeployment',
-    'giwaSepoliaAutoRoute',
-  ]) {
-    if (sdkAny[key] && typeof sdkAny[key] === 'object') {
-      return { name: key, value: sdkAny[key] };
-    }
-  }
-
-  return { name: 'none', value: null };
-}
-
 export const publicClient = createPublicClient({
   chain: giwaSepolia,
   transport: http(GIWA_RPC_URL),
@@ -213,24 +156,10 @@ export async function switchToGiwaSepolia(): Promise<void> {
 }
 
 export function inspectAmmoraDeployment(): DeploymentSummary {
-  const envRegistry = toSafeAddress(import.meta.env.VITE_GIWA_REGISTRY_ADDRESS);
-  const envFactory = toSafeAddress(
-    import.meta.env.VITE_GIWA_LAUNCH_FACTORY_ADDRESS
-  );
-  const resolved = resolveSdkGiwaDeployment();
-
   const registryAddress =
-    envRegistry ||
-    findAddressDeep(resolved.value, /registry/i) ||
-    ZERO_ADDRESS;
-
+    toSafeAddress(GIWA_SEPOLIA_REGISTRY) || ZERO_ADDRESS;
   const launchFactoryAddress =
-    envFactory ||
-    findAddressDeep(resolved.value, /launchFactory|factory|launchpad/i) ||
-    ZERO_ADDRESS;
-
-  const wethAddress =
-    findAddressDeep(resolved.value, /weth/i) || DEFAULT_WETH;
+    toSafeAddress(GIWA_SEPOLIA_LAUNCH_FACTORY) || ZERO_ADDRESS;
 
   return {
     sdkVersion: '0.4.2',
@@ -238,8 +167,8 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
     rpcUrl: GIWA_RPC_URL,
     registryAddress,
     launchFactoryAddress,
-    wethAddress,
-    deploymentSourceName: resolved.name,
+    wethAddress: DEFAULT_WETH,
+    deploymentSourceName: 'ALCSegmentedFactoryV4 (GIWA Sepolia)',
   };
 }
 
@@ -273,7 +202,6 @@ export async function planRegisterConfig(params: {
 }): Promise<TxPlan> {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
-  const resolved = resolveSdkGiwaDeployment();
   const decimals = normalizeDecimals(params.tokenDecimals);
 
   const totalSupplyRaw = parseUnits(
@@ -303,7 +231,6 @@ export async function planRegisterConfig(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Config({
         chainId: GIWA_CHAIN_ID,
-        deployment: resolved.value,
         registry: deployment.registryAddress,
         configRegistry: deployment.registryAddress,
         owner: params.owner,
@@ -326,6 +253,7 @@ export async function planRegisterConfig(params: {
         title: 'Register Launchpad Config (V4)',
         description: `Owner: ${params.owner} · Decimals: ${decimals} · Fee: ${(params.ownerFeeBps / 100).toFixed(2)}% · Target: ${params.graduationTargetEth} WETH`,
         ...extracted,
+        to: deployment.registryAddress,
         expectedFeeBps: params.ownerFeeBps,
         sourceMode: 'sdk',
       };
@@ -356,7 +284,6 @@ export async function planCreateLaunch(params: {
 }): Promise<TxPlan> {
   const sdkAny = AmmoraSDK as Record<string, any>;
   const deployment = inspectAmmoraDeployment();
-  const resolved = resolveSdkGiwaDeployment();
   const decimals = normalizeDecimals(params.tokenDecimals);
 
   const rawId = params.configId.trim();
@@ -378,7 +305,6 @@ export async function planCreateLaunch(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Launch({
         chainId: GIWA_CHAIN_ID,
-        deployment: resolved.value,
         registry: deployment.registryAddress,
         configRegistry: deployment.registryAddress,
         launchFactory: deployment.launchFactoryAddress,
@@ -400,19 +326,20 @@ export async function planCreateLaunch(params: {
 
       return {
         title: `Launch Token ${params.name} (${params.symbol})`,
-        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Source: ${deployment.deploymentSourceName}`,
+        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
         ...extracted,
+        to: deployment.launchFactoryAddress,
         expectedFeeBps: params.feeBps,
         sourceMode: 'sdk',
       };
-    } catch (err) {
-      console.warn('buildCreateAmmoraV4Launch fallback:', err);
+    } catch {
+      // Fallback to direct ABI plan
     }
   }
 
   return {
     title: `Launch Token ${params.name} (${params.symbol})`,
-    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Source: ${deployment.deploymentSourceName}`,
+    description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Factory: ${deployment.launchFactoryAddress.slice(0, 8)}...`,
     to: deployment.launchFactoryAddress,
     data: fallbackData,
     value: 0n,
@@ -560,9 +487,16 @@ export async function executeConfirmedTx(
 ): Promise<{ hash: Hash; status: 'success' | 'reverted' }> {
   if (plan.to === ZERO_ADDRESS) {
     throw new Error(
-      'Target contract address is 0x0000...0000. Check GIWA Sepolia deployment addresses or environment variables.'
+      'Target contract address is 0x0000...0000. Check GIWA Sepolia deployment addresses.'
     );
   }
+
+  await publicClient.call({
+    account,
+    to: plan.to,
+    data: plan.data,
+    value: plan.value,
+  });
 
   const walletClient = getWalletClient();
 
