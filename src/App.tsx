@@ -28,13 +28,11 @@ export function App() {
   const [ethBalance, setEthBalance] = useState<bigint>(0n);
   const [activeTab, setActiveTab] = useState<Tab>('launch');
 
-  // Operator fee preset selection (1%, 1.5%, 2%)
   const [selectedFeeBps, setSelectedFeeBps] = useState<number>(
     APP_CONFIG.defaultOwnerFeeBps
   );
 
-  // Token launch form state (tokenDecimals must be <= 9)
-  const [configId, setConfigId] = useState<string>('1');
+  const [configId, setConfigId] = useState<string>('18');
   const [tokenName, setTokenName] = useState<string>('GIWA Demo Token');
   const [tokenSymbol, setTokenSymbol] = useState<string>('GDT');
   const [tokenDecimals, setTokenDecimals] = useState<number>(
@@ -44,7 +42,6 @@ export function App() {
     'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
   );
 
-  // Bonding curve trade form state
   const [curveAddress, setCurveAddress] = useState<string>('');
   const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy');
   const [tradeAmount, setTradeAmount] = useState<string>('0.01');
@@ -54,7 +51,6 @@ export function App() {
     minOut: string;
   } | null>(null);
 
-  // Operator Config registration form state
   const [partnerFeeWallet, setPartnerFeeWallet] = useState<string>(
     APP_CONFIG.partnerFeeRecipient
   );
@@ -65,7 +61,6 @@ export function App() {
     useState<string>('1000000000');
   const [graduationTargetEth, setGraduationTargetEth] = useState<string>('2');
 
-  // Preview-before-sign state
   const [pendingPlan, setPendingPlan] = useState<TxPlan | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -339,25 +334,41 @@ export function App() {
       <nav className="tabs">
         <button
           className={activeTab === 'launch' ? 'tab active' : 'tab'}
-          onClick={() => setActiveTab('launch')}
+          onClick={() => {
+            setErrorMessage(null);
+            setPendingPlan(null);
+            setActiveTab('launch');
+          }}
         >
           1. Launch Token
         </button>
         <button
           className={activeTab === 'trade' ? 'tab active' : 'tab'}
-          onClick={() => setActiveTab('trade')}
+          onClick={() => {
+            setErrorMessage(null);
+            setPendingPlan(null);
+            setActiveTab('trade');
+          }}
         >
           2. Curve Trading
         </button>
         <button
           className={activeTab === 'graduate' ? 'tab active' : 'tab'}
-          onClick={() => setActiveTab('graduate')}
+          onClick={() => {
+            setErrorMessage(null);
+            setPendingPlan(null);
+            setActiveTab('graduate');
+          }}
         >
           3. Graduation
         </button>
         <button
           className={activeTab === 'operator' ? 'tab active' : 'tab'}
-          onClick={() => setActiveTab('operator')}
+          onClick={() => {
+            setErrorMessage(null);
+            setPendingPlan(null);
+            setActiveTab('operator');
+          }}
         >
           4. Operator Config
         </button>
