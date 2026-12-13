@@ -150,46 +150,57 @@ export async function planRegisterConfig(params: {
   graduationTargetEth: string;
   tokenDecimals?: number;
 }): Promise<TxPlan> {
-  const sdkAny = AmmoraSDK as Record<string, any>;
-  const deployment = inspectAmmoraDeployment();
+  try {
+    const sdkAny = AmmoraSDK as Record<string, any>;
+    const deployment = inspectAmmoraDeployment();
 
-  const decimals = Math.min(
-    9,
-    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-  );
-  const totalSupplyRaw = parseUnits(
-    params.totalSupplyTokens || '1000000000',
-    decimals
-  );
-  const graduationTargetRaw = parseUnits(
-    params.graduationTargetEth || '2',
-    QUOTE_WETH_DECIMALS
-  );
+    const decimals = Math.min(
+      9,
+      Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
+    );
+    const totalSupplyRaw = parseUnits(
+      params.totalSupplyTokens || '1000000000',
+      decimals
+    );
+    const graduationTargetRaw = parseUnits(
+      params.graduationTargetEth || '2',
+      QUOTE_WETH_DECIMALS
+    );
 
-  if (typeof sdkAny.buildCreateAmmoraV4Config === 'function') {
-    const built = await sdkAny.buildCreateAmmoraV4Config({
-      chainId: GIWA_CHAIN_ID,
-      owner: params.owner,
-      partnerFeeRecipient: params.partnerFeeRecipient,
-      partnerLpRecipient: params.partnerLpRecipient,
-      partnerFeeBps: params.ownerFeeBps,
-      tokenDecimals: decimals,
-      totalSupply: totalSupplyRaw,
-      graduationTarget: graduationTargetRaw,
-    });
+    console.log('AmmoraSDK exports:', Object.keys(AmmoraSDK));
 
-    const txObj = built?.tx ?? built?.transaction ?? built ?? {};
-    return {
-      title: 'Register Launchpad Config (V4)',
-      description: `Owner: ${params.owner}, decimals: ${decimals}, fee: ${(params.ownerFeeBps / 100).toFixed(2)}%, graduation target: ${params.graduationTargetEth} WETH`,
-      to: (txObj.to || built?.to || deployment.registryAddress) as Address,
-      data: (txObj.data || built?.data || '0x') as Hex,
-      value: toSafeBigInt(txObj.value ?? built?.value, 0n),
-      expectedFeeBps: params.ownerFeeBps,
-    };
+    if (typeof sdkAny.buildCreateAmmoraV4Config === 'function') {
+      const built = await sdkAny.buildCreateAmmoraV4Config({
+        chainId: GIWA_CHAIN_ID,
+        owner: params.owner,
+        partnerFeeRecipient: params.partnerFeeRecipient,
+        partnerLpRecipient: params.partnerLpRecipient,
+        partnerFeeBps: params.ownerFeeBps,
+        tokenDecimals: decimals,
+        totalSupply: totalSupplyRaw,
+        graduationTarget: graduationTargetRaw,
+      });
+
+      console.log('built config tx:', built);
+      const txObj = built?.tx ?? built?.transaction ?? built ?? {};
+
+      return {
+        title: 'Register Launchpad Config (V4)',
+        description: `Owner: ${params.owner}, decimals: ${decimals}, fee: ${(params.ownerFeeBps / 100).toFixed(2)}%, graduation target: ${params.graduationTargetEth} WETH`,
+        to: (txObj.to || built?.to || deployment.registryAddress) as Address,
+        data: (txObj.data || built?.data || '0x') as Hex,
+        value: toSafeBigInt(txObj.value ?? built?.value, 0n),
+        expectedFeeBps: params.ownerFeeBps,
+      };
+    }
+
+    throw new Error(
+      'buildCreateAmmoraV4Config not found in @ammora-protocol/sdk.'
+    );
+  } catch (err) {
+    console.error('planRegisterConfig error:', err);
+    throw err;
   }
-
-  throw new Error('buildCreateAmmoraV4Config not found in @ammora-protocol/sdk.');
 }
 
 export async function planCreateLaunch(params: {
@@ -201,43 +212,54 @@ export async function planCreateLaunch(params: {
   feeBps: number;
   tokenDecimals?: number;
 }): Promise<TxPlan> {
-  const sdkAny = AmmoraSDK as Record<string, any>;
-  const deployment = inspectAmmoraDeployment();
-  const decimals = Math.min(
-    9,
-    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-  );
+  try {
+    const sdkAny = AmmoraSDK as Record<string, any>;
+    const deployment = inspectAmmoraDeployment();
+    const decimals = Math.min(
+      9,
+      Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
+    );
 
-  const parsedConfigId = /^\d+$/.test(params.configId.trim())
-    ? BigInt(params.configId.trim())
-    : 0n;
+    const parsedConfigId = /^\d+$/.test(params.configId.trim())
+      ? BigInt(params.configId.trim())
+      : 0n;
 
-  if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
-    const built = await sdkAny.buildCreateAmmoraV4Launch({
-      chainId: GIWA_CHAIN_ID,
-      creator: params.creator,
-      configId: parsedConfigId,
-      name: params.name,
-      symbol: params.symbol,
-      metadataUri: params.metadataUri,
-      tokenDecimals: decimals,
-      launch: {
+    console.log('AmmoraSDK exports:', Object.keys(AmmoraSDK));
+
+    if (typeof sdkAny.buildCreateAmmoraV4Launch === 'function') {
+      const built = await sdkAny.buildCreateAmmoraV4Launch({
+        chainId: GIWA_CHAIN_ID,
+        creator: params.creator,
+        configId: parsedConfigId,
+        name: params.name,
+        symbol: params.symbol,
+        metadataUri: params.metadataUri,
         tokenDecimals: decimals,
-      },
-    });
+        launch: {
+          tokenDecimals: decimals,
+        },
+      });
 
-    const txObj = built?.tx ?? built?.transaction ?? built ?? {};
-    return {
-      title: `Launch Token ${params.name} (${params.symbol})`,
-      description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
-      to: (txObj.to || built?.to || deployment.launchFactoryAddress) as Address,
-      data: (txObj.data || built?.data || '0x') as Hex,
-      value: toSafeBigInt(txObj.value ?? built?.value, 0n),
-      expectedFeeBps: params.feeBps,
-    };
+      console.log('built launch tx:', built);
+      const txObj = built?.tx ?? built?.transaction ?? built ?? {};
+
+      return {
+        title: `Launch Token ${params.name} (${params.symbol})`,
+        description: `Config ID: ${parsedConfigId.toString()} · Decimals: ${decimals} · Metadata: ${params.metadataUri || 'none'}`,
+        to: (txObj.to || built?.to || deployment.launchFactoryAddress) as Address,
+        data: (txObj.data || built?.data || '0x') as Hex,
+        value: toSafeBigInt(txObj.value ?? built?.value, 0n),
+        expectedFeeBps: params.feeBps,
+      };
+    }
+
+    throw new Error(
+      'buildCreateAmmoraV4Launch not found in @ammora-protocol/sdk.'
+    );
+  } catch (err) {
+    console.error('planCreateLaunch error:', err);
+    throw err;
   }
-
-  throw new Error('buildCreateAmmoraV4Launch not found in @ammora-protocol/sdk.');
 }
 
 export async function quoteAndPlanCurveTrade(params: {
@@ -253,70 +275,78 @@ export async function quoteAndPlanCurveTrade(params: {
   minOutFormatted: string;
   plan: TxPlan;
 }> {
-  const sdkAny = AmmoraSDK as Record<string, any>;
-  const tokenDecimals = Math.min(
-    9,
-    Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
-  );
-
-  const inDecimals =
-    params.side === 'buy' ? QUOTE_WETH_DECIMALS : tokenDecimals;
-  const outDecimals =
-    params.side === 'buy' ? tokenDecimals : QUOTE_WETH_DECIMALS;
-
-  const amountInRaw = parseUnits(params.amountDecimal, inDecimals);
-
-  if (sdkAny.AmmoraV4LaunchCurveClient) {
-    const curveClient = new sdkAny.AmmoraV4LaunchCurveClient({
-      publicClient,
-      curveAddress: params.curveAddress,
-      chainId: GIWA_CHAIN_ID,
-    });
-
-    const quote =
-      params.side === 'buy'
-        ? await curveClient.quoteBuy({ amountIn: amountInRaw })
-        : await curveClient.quoteSell({ amountIn: amountInRaw });
-
-    const expectedOut = toSafeBigInt(
-      quote?.amountOut ?? quote?.outputAmount ?? quote?.outAmount,
-      0n
+  try {
+    const sdkAny = AmmoraSDK as Record<string, any>;
+    const tokenDecimals = Math.min(
+      9,
+      Math.max(0, Math.floor(params.tokenDecimals ?? LAUNCH_TOKEN_DECIMALS))
     );
-    const minOut =
-      (expectedOut * BigInt(Math.max(0, 10000 - params.slippageBps))) / 10000n;
 
-    const tx =
-      params.side === 'buy'
-        ? await curveClient.buildBuy({
-            recipient: params.trader,
-            amountIn: amountInRaw,
-            minAmountOut: minOut,
-          })
-        : await curveClient.buildSell({
-            recipient: params.trader,
-            amountIn: amountInRaw,
-            minAmountOut: minOut,
-          });
+    const inDecimals =
+      params.side === 'buy' ? QUOTE_WETH_DECIMALS : tokenDecimals;
+    const outDecimals =
+      params.side === 'buy' ? tokenDecimals : QUOTE_WETH_DECIMALS;
 
-    const txObj = tx?.tx ?? tx?.transaction ?? tx ?? {};
-    return {
-      quotedOutFormatted: formatUnits(expectedOut, outDecimals),
-      minOutFormatted: formatUnits(minOut, outDecimals),
-      plan: {
-        title:
-          params.side === 'buy'
-            ? `Buy on Curve (${params.amountDecimal} input)`
-            : `Sell on Curve (${params.amountDecimal} tokens)`,
-        description: `Curve: ${params.curveAddress} · Slippage: ${(params.slippageBps / 100).toFixed(2)}%`,
-        to: (txObj.to || tx?.to || params.curveAddress) as Address,
-        data: (txObj.data || tx?.data || '0x') as Hex,
-        value: toSafeBigInt(txObj.value ?? tx?.value, 0n),
-        expectedFeeBps: params.feeBps,
-      },
-    };
+    const amountInRaw = parseUnits(params.amountDecimal, inDecimals);
+
+    if (sdkAny.AmmoraV4LaunchCurveClient) {
+      const curveClient = new sdkAny.AmmoraV4LaunchCurveClient({
+        publicClient,
+        curveAddress: params.curveAddress,
+        chainId: GIWA_CHAIN_ID,
+      });
+
+      const quote =
+        params.side === 'buy'
+          ? await curveClient.quoteBuy({ amountIn: amountInRaw })
+          : await curveClient.quoteSell({ amountIn: amountInRaw });
+
+      const expectedOut = toSafeBigInt(
+        quote?.amountOut ?? quote?.outputAmount ?? quote?.outAmount,
+        0n
+      );
+      const minOut =
+        (expectedOut * BigInt(Math.max(0, 10000 - params.slippageBps))) / 10000n;
+
+      const tx =
+        params.side === 'buy'
+          ? await curveClient.buildBuy({
+              recipient: params.trader,
+              amountIn: amountInRaw,
+              minAmountOut: minOut,
+            })
+          : await curveClient.buildSell({
+              recipient: params.trader,
+              amountIn: amountInRaw,
+              minAmountOut: minOut,
+            });
+
+      const txObj = tx?.tx ?? tx?.transaction ?? tx ?? {};
+
+      return {
+        quotedOutFormatted: formatUnits(expectedOut, outDecimals),
+        minOutFormatted: formatUnits(minOut, outDecimals),
+        plan: {
+          title:
+            params.side === 'buy'
+              ? `Buy on Curve (${params.amountDecimal} input)`
+              : `Sell on Curve (${params.amountDecimal} tokens)`,
+          description: `Curve: ${params.curveAddress} · Slippage: ${(params.slippageBps / 100).toFixed(2)}%`,
+          to: (txObj.to || tx?.to || params.curveAddress) as Address,
+          data: (txObj.data || tx?.data || '0x') as Hex,
+          value: toSafeBigInt(txObj.value ?? tx?.value, 0n),
+          expectedFeeBps: params.feeBps,
+        },
+      };
+    }
+
+    throw new Error(
+      'AmmoraV4LaunchCurveClient not found in @ammora-protocol/sdk.'
+    );
+  } catch (err) {
+    console.error('quoteAndPlanCurveTrade error:', err);
+    throw err;
   }
-
-  throw new Error('AmmoraV4LaunchCurveClient not found in @ammora-protocol/sdk.');
 }
 
 export async function planCurveMigration(params: {
@@ -324,29 +354,35 @@ export async function planCurveMigration(params: {
   curveAddress: Address;
   feeBps: number;
 }): Promise<TxPlan> {
-  const sdkAny = AmmoraSDK as Record<string, any>;
-  const blockNumber = await publicClient.getBlockNumber();
+  try {
+    const sdkAny = AmmoraSDK as Record<string, any>;
+    const blockNumber = await publicClient.getBlockNumber();
 
-  if (typeof sdkAny.planMigrateAtBlock === 'function') {
-    const migration = await sdkAny.planMigrateAtBlock({
-      publicClient,
-      curveAddress: params.curveAddress,
-      caller: params.caller,
-      blockNumber,
-    });
+    if (typeof sdkAny.planMigrateAtBlock === 'function') {
+      const migration = await sdkAny.planMigrateAtBlock({
+        publicClient,
+        curveAddress: params.curveAddress,
+        caller: params.caller,
+        blockNumber,
+      });
 
-    const txObj = migration?.tx ?? migration?.transaction ?? migration ?? {};
-    return {
-      title: 'Migrate Curve to Liquidity Pool (Graduation)',
-      description: `ALC Curve: ${params.curveAddress} · Block: ${blockNumber.toString()}`,
-      to: (txObj.to || migration?.to || params.curveAddress) as Address,
-      data: (txObj.data || migration?.data || '0x') as Hex,
-      value: toSafeBigInt(txObj.value ?? migration?.value, 0n),
-      expectedFeeBps: params.feeBps,
-    };
+      const txObj = migration?.tx ?? migration?.transaction ?? migration ?? {};
+
+      return {
+        title: 'Migrate Curve to Liquidity Pool (Graduation)',
+        description: `ALC Curve: ${params.curveAddress} · Block: ${blockNumber.toString()}`,
+        to: (txObj.to || migration?.to || params.curveAddress) as Address,
+        data: (txObj.data || migration?.data || '0x') as Hex,
+        value: toSafeBigInt(txObj.value ?? migration?.value, 0n),
+        expectedFeeBps: params.feeBps,
+      };
+    }
+
+    throw new Error('planMigrateAtBlock not found in @ammora-protocol/sdk.');
+  } catch (err) {
+    console.error('planCurveMigration error:', err);
+    throw err;
   }
-
-  throw new Error('planMigrateAtBlock not found in @ammora-protocol/sdk.');
 }
 
 export async function executeConfirmedTx(
