@@ -6,6 +6,7 @@ import {
   GIWA_EXPLORER_URL,
 } from './config/giwaSepolia';
 import {
+  LAUNCH_TOKEN_DECIMALS,
   executeConfirmedTx,
   formatEthBalance,
   getWalletClient,
@@ -27,18 +28,23 @@ export function App() {
   const [ethBalance, setEthBalance] = useState<bigint>(0n);
   const [activeTab, setActiveTab] = useState<Tab>('launch');
 
-  // Настройка комиссии оператора (проверка допустимых пресетов)
+  // Operator fee preset selection (1%, 1.5%, 2%)
   const [selectedFeeBps, setSelectedFeeBps] = useState<number>(
     APP_CONFIG.defaultOwnerFeeBps
   );
 
-  // Форма создания токена
+  // Token launch form state (tokenDecimals must be <= 9)
   const [configId, setConfigId] = useState<string>('1');
   const [tokenName, setTokenName] = useState<string>('GIWA Demo Token');
   const [tokenSymbol, setTokenSymbol] = useState<string>('GDT');
-  const [metadataUri, setMetadataUri] = useState<string>('ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi');
+  const [tokenDecimals, setTokenDecimals] = useState<number>(
+    LAUNCH_TOKEN_DECIMALS
+  );
+  const [metadataUri, setMetadataUri] = useState<string>(
+    'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+  );
 
-  // Форма торговли на bonding curve
+  // Bonding curve trade form state
   const [curveAddress, setCurveAddress] = useState<string>('');
   const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy');
   const [tradeAmount, setTradeAmount] = useState<string>('0.01');
@@ -48,17 +54,18 @@ export function App() {
     minOut: string;
   } | null>(null);
 
-  // Форма регистрации Config (Оператор)
+  // Operator Config registration form state
   const [partnerFeeWallet, setPartnerFeeWallet] = useState<string>(
     APP_CONFIG.partnerFeeRecipient
   );
   const [partnerLpWallet, setPartnerLpWallet] = useState<string>(
     APP_CONFIG.partnerLpRecipient
   );
-  const [totalSupplyTokens, setTotalSupplyTokens] = useState<string>('1000000000');
+  const [totalSupplyTokens, setTotalSupplyTokens] =
+    useState<string>('1000000000');
   const [graduationTargetEth, setGraduationTargetEth] = useState<string>('2');
 
-  // Состояние предпросмотра транзакции (Preview -> Confirm)
+  // Preview-before-sign state
   const [pendingPlan, setPendingPlan] = useState<TxPlan | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -76,7 +83,7 @@ export function App() {
       const bal = await publicClient.getBalance({ address: addr });
       setEthBalance(bal);
     } catch {
-      // игнорируем временную ошибку RPC
+      // Ignore transient RPC read errors
     }
   }
 
@@ -94,7 +101,7 @@ export function App() {
       }
       await refreshBalances(addr);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Не удалось подключить кошелёк.');
+      setErrorMessage(err?.message || 'Failed to connect wallet.');
     }
   }
 
@@ -129,9 +136,14 @@ export function App() {
     e.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
-    if (!account) return setErrorMessage('Сначала подключите кошелёк.');
+    if (!account) return setErrorMessage('Please connect your wallet first.');
     if (!isFeeSupported) {
-      return setErrorMessage('Выберите поддерживаемый пресет комиссии.');
+      return setErrorMessage('Please select a supported owner fee preset.');
+    }
+    if (!Number.isInteger(tokenDecimals) || tokenDecimals < 0 || tokenDecimals > 9) {
+      return setErrorMessage(
+        'tokenDecimals must be an unsigned integer no greater than 9.'
+      );
     }
 
     setBusy(true);
@@ -143,10 +155,11 @@ export function App() {
         symbol: tokenSymbol.trim().toUpperCase(),
         metadataUri: metadataUri.trim(),
         feeBps: selectedFeeBps,
+        tokenDecimals,
       });
       setPendingPlan(plan);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Ошибка подготовки транзакции запуска.');
+      setErrorMessage(err?.message || 'Failed to prepare launch transaction.');
     } finally {
       setBusy(false);
     }
@@ -156,9 +169,9 @@ export function App() {
     e.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
-    if (!account) return setErrorMessage('Сначала подключите кошелёк.');
+    if (!account) return setErrorMessage('Please connect your wallet first.');
     if (!isAddress(curveAddress)) {
-      return setErrorMessage('Введите корректный адрес ALC bonding curve.');
+      return setErrorMessage('Please enter a valid ALC bonding curve address.');
     }
 
     setBusy(true);
@@ -170,6 +183,7 @@ export function App() {
         amountDecimal: tradeAmount,
         slippageBps,
         feeBps: selectedFeeBps,
+        tokenDecimals,
       });
       setQuoteSummary({
         out: res.quotedOutFormatted,
@@ -177,7 +191,7 @@ export function App() {
       });
       setPendingPlan(res.plan);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Ошибка расчёта котировки.');
+      setErrorMessage(err?.message || 'Failed to quote bonding curve trade.');
     } finally {
       setBusy(false);
     }
@@ -187,9 +201,9 @@ export function App() {
     e.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
-    if (!account) return setErrorMessage('Сначала подключите кошелёк.');
+    if (!account) return setErrorMessage('Please connect your wallet first.');
     if (!isAddress(curveAddress)) {
-      return setErrorMessage('Введите корректный адрес ALC bonding curve.');
+      return setErrorMessage('Please enter a valid ALC bonding curve address.');
     }
 
     setBusy(true);
@@ -201,7 +215,7 @@ export function App() {
       });
       setPendingPlan(plan);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Ошибка подготовки миграции.');
+      setErrorMessage(err?.message || 'Failed to prepare migration transaction.');
     } finally {
       setBusy(false);
     }
@@ -211,9 +225,14 @@ export function App() {
     e.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
-    if (!account) return setErrorMessage('Сначала подключите кошелёк.');
+    if (!account) return setErrorMessage('Please connect your wallet first.');
     if (!isAddress(partnerFeeWallet) || !isAddress(partnerLpWallet)) {
-      return setErrorMessage('Укажите корректные EVM-адреса получателей.');
+      return setErrorMessage('Please enter valid EVM recipient addresses.');
+    }
+    if (!Number.isInteger(tokenDecimals) || tokenDecimals < 0 || tokenDecimals > 9) {
+      return setErrorMessage(
+        'tokenDecimals must be an unsigned integer no greater than 9.'
+      );
     }
 
     setBusy(true);
@@ -225,10 +244,11 @@ export function App() {
         ownerFeeBps: selectedFeeBps,
         totalSupplyTokens,
         graduationTargetEth,
+        tokenDecimals,
       });
       setPendingPlan(plan);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Ошибка подготовки регистрации Config.');
+      setErrorMessage(err?.message || 'Failed to prepare Config registration.');
     } finally {
       setBusy(false);
     }
@@ -243,13 +263,15 @@ export function App() {
       setLastTxHash(result.hash);
       setStatusMessage(
         result.status === 'success'
-          ? 'Транзакция подтверждена в сети GIWA Sepolia.'
-          : 'Транзакция отклонена контрактом (reverted).'
+          ? 'Transaction confirmed on GIWA Sepolia.'
+          : 'Transaction reverted on-chain.'
       );
       setPendingPlan(null);
       await refreshBalances(account);
     } catch (err: any) {
-      setErrorMessage(err?.shortMessage || err?.message || 'Ошибка отправки транзакции.');
+      setErrorMessage(
+        err?.shortMessage || err?.message || 'Transaction submission failed.'
+      );
     } finally {
       setBusy(false);
     }
@@ -259,10 +281,13 @@ export function App() {
     <div className="container">
       <header className="header">
         <div>
-          <span className="badge">GIWA Sepolia · Chain ID {GIWA_CHAIN_ID}</span>
+          <span className="badge">
+            GIWA Sepolia · Chain ID {GIWA_CHAIN_ID}
+          </span>
           <h1>{APP_CONFIG.name}</h1>
           <p className="subtitle">
-            Token Launchpad & Bonding Curve на базе @ammora-protocol/sdk v{deployment.sdkVersion}
+            Token Launchpad &amp; Bonding Curve powered by @ammora-protocol/sdk v
+            {deployment.sdkVersion}
           </p>
         </div>
 
@@ -273,17 +298,17 @@ export function App() {
                 <span>
                   {account.slice(0, 6)}...{account.slice(-4)}
                 </span>
-                <span>ETH (газ): {formatEthBalance(ethBalance)} ETH</span>
+                <span>Native ETH (gas): {formatEthBalance(ethBalance)} ETH</span>
               </div>
               {chainId !== GIWA_CHAIN_ID && (
                 <button className="btn btn-warn" onClick={switchToGiwaSepolia}>
-                  Переключить на GIWA Sepolia
+                  Switch to GIWA Sepolia
                 </button>
               )}
             </>
           ) : (
             <button className="btn btn-primary" onClick={connectWallet}>
-              Подключить кошелёк
+              Connect Wallet
             </button>
           )}
         </div>
@@ -291,7 +316,7 @@ export function App() {
 
       <section className="card info-bar">
         <div>
-          <strong>Комиссия оператора (Owner Fee):</strong>{' '}
+          <strong>Preferred Owner Fee:</strong>{' '}
           <div className="preset-row">
             {APP_CONFIG.supportedFeePresetsBps.map((bps) => (
               <button
@@ -316,25 +341,25 @@ export function App() {
           className={activeTab === 'launch' ? 'tab active' : 'tab'}
           onClick={() => setActiveTab('launch')}
         >
-          1. Выпуск токена
+          1. Launch Token
         </button>
         <button
           className={activeTab === 'trade' ? 'tab active' : 'tab'}
           onClick={() => setActiveTab('trade')}
         >
-          2. Торговля на кривой
+          2. Curve Trading
         </button>
         <button
           className={activeTab === 'graduate' ? 'tab active' : 'tab'}
           onClick={() => setActiveTab('graduate')}
         >
-          3. Градуация (Migration)
+          3. Graduation
         </button>
         <button
           className={activeTab === 'operator' ? 'tab active' : 'tab'}
           onClick={() => setActiveTab('operator')}
         >
-          4. Оператор (Config)
+          4. Operator Config
         </button>
       </nav>
 
@@ -348,7 +373,7 @@ export function App() {
               target="_blank"
               rel="noreferrer"
             >
-              Открыть в Explorer ↗
+              View on Explorer ↗
             </a>
           )}
         </div>
@@ -356,31 +381,44 @@ export function App() {
 
       {activeTab === 'launch' && (
         <form className="card form" onSubmit={handlePreviewLaunch}>
-          <h2>Запуск нового токена по Config ID</h2>
+          <h2>Launch a New Token from Config ID</h2>
           <label>
-            Config ID (зарегистрированный в Registry)
+            Config ID (registered in Registry)
             <input
               value={configId}
               onChange={(e) => setConfigId(e.target.value)}
               required
             />
           </label>
-          <label>
-            Название токена
-            <input
-              value={tokenName}
-              onChange={(e) => setTokenName(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Тикер (Symbol)
-            <input
-              value={tokenSymbol}
-              onChange={(e) => setTokenSymbol(e.target.value)}
-              required
-            />
-          </label>
+          <div className="row">
+            <label>
+              Token Name
+              <input
+                value={tokenName}
+                onChange={(e) => setTokenName(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Symbol
+              <input
+                value={tokenSymbol}
+                onChange={(e) => setTokenSymbol(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Token Decimals (max 9)
+              <input
+                type="number"
+                min={0}
+                max={9}
+                value={tokenDecimals}
+                onChange={(e) => setTokenDecimals(Number(e.target.value))}
+                required
+              />
+            </label>
+          </div>
           <label>
             Metadata URI (IPFS / HTTPS)
             <input
@@ -389,16 +427,16 @@ export function App() {
             />
           </label>
           <button className="btn btn-primary" disabled={busy} type="submit">
-            {busy ? 'Подготовка...' : 'Предпросмотр транзакции запуска'}
+            {busy ? 'Preparing...' : 'Preview Launch Transaction'}
           </button>
         </form>
       )}
 
       {activeTab === 'trade' && (
         <form className="card form" onSubmit={handleQuoteAndPreviewTrade}>
-          <h2>Покупка и продажа на Bonding Curve (ALC)</h2>
+          <h2>Trade on Bonding Curve (ALC)</h2>
           <label>
-            Адрес кривой (ALC Curve Address)
+            ALC Bonding Curve Address
             <input
               placeholder="0x..."
               value={curveAddress}
@@ -408,17 +446,17 @@ export function App() {
           </label>
           <div className="row">
             <label>
-              Направление
+              Side
               <select
                 value={tradeSide}
                 onChange={(e) => setTradeSide(e.target.value as 'buy' | 'sell')}
               >
-                <option value="buy">Купить (Buy)</option>
-                <option value="sell">Продать (Sell)</option>
+                <option value="buy">Buy</option>
+                <option value="sell">Sell</option>
               </select>
             </label>
             <label>
-              Сумма (в единицах актива)
+              Amount (in input asset units)
               <input
                 value={tradeAmount}
                 onChange={(e) => setTradeAmount(e.target.value)}
@@ -429,6 +467,8 @@ export function App() {
               Slippage (bps)
               <input
                 type="number"
+                min={0}
+                max={5000}
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
               />
@@ -436,24 +476,24 @@ export function App() {
           </div>
           {quoteSummary && (
             <div className="quote-box">
-              <div>Ожидаемый выход: {quoteSummary.out}</div>
-              <div>Минимум с учётом slippage: {quoteSummary.minOut}</div>
+              <div>Quoted Output: {quoteSummary.out}</div>
+              <div>Minimum Output (after slippage): {quoteSummary.minOut}</div>
             </div>
           )}
           <button className="btn btn-primary" disabled={busy} type="submit">
-            {busy ? 'Расчёт котировки...' : 'Получить котировку и план'}
+            {busy ? 'Quoting...' : 'Quote & Preview Trade'}
           </button>
         </form>
       )}
 
       {activeTab === 'graduate' && (
         <form className="card form" onSubmit={handlePreviewMigration}>
-          <h2>Градуация в пул ликвидности (Migration)</h2>
+          <h2>Graduate Curve to Liquidity Pool</h2>
           <p className="hint">
-            После достижения целевого резерва на кривой отправьте отдельную транзакцию миграции для создания целевого пула ликвидности.
+            Once the bonding curve reaches its graduation reserve target, submit a separate migration transaction to create the liquidity pool.
           </p>
           <label>
-            Адрес кривой (ALC Curve Address)
+            ALC Bonding Curve Address
             <input
               placeholder="0x..."
               value={curveAddress}
@@ -462,16 +502,16 @@ export function App() {
             />
           </label>
           <button className="btn btn-primary" disabled={busy} type="submit">
-            {busy ? 'Проверка состояния...' : 'Предпросмотр миграции'}
+            {busy ? 'Checking state...' : 'Preview Migration'}
           </button>
         </form>
       )}
 
       {activeTab === 'operator' && (
         <form className="card form" onSubmit={handlePreviewConfig}>
-          <h2>Регистрация политики запуска (Operator Config)</h2>
+          <h2>Register Launch Policy (Operator Config)</h2>
           <label>
-            Partner Fee Recipient (адрес получения комиссий)
+            Partner Fee Recipient
             <input
               value={partnerFeeWallet}
               onChange={(e) => setPartnerFeeWallet(e.target.value)}
@@ -479,7 +519,7 @@ export function App() {
             />
           </label>
           <label>
-            Partner LP Recipient (адрес LP после градуации)
+            Partner LP Recipient
             <input
               value={partnerLpWallet}
               onChange={(e) => setPartnerLpWallet(e.target.value)}
@@ -488,7 +528,7 @@ export function App() {
           </label>
           <div className="row">
             <label>
-              Общая эмиссия (токенов)
+              Total Supply (tokens)
               <input
                 value={totalSupplyTokens}
                 onChange={(e) => setTotalSupplyTokens(e.target.value)}
@@ -496,36 +536,47 @@ export function App() {
               />
             </label>
             <label>
-              Порог градуации (WETH)
+              Graduation Target (WETH)
               <input
                 value={graduationTargetEth}
                 onChange={(e) => setGraduationTargetEth(e.target.value)}
                 required
               />
             </label>
+            <label>
+              Token Decimals (max 9)
+              <input
+                type="number"
+                min={0}
+                max={9}
+                value={tokenDecimals}
+                onChange={(e) => setTokenDecimals(Number(e.target.value))}
+                required
+              />
+            </label>
           </div>
           <button className="btn btn-primary" disabled={busy} type="submit">
-            {busy ? 'Подготовка...' : 'Предпросмотр регистрации Config'}
+            {busy ? 'Preparing...' : 'Preview Config Registration'}
           </button>
         </form>
       )}
 
       {pendingPlan && (
         <section className="card preview-panel">
-          <h3>План транзакции (ожидает подтверждения)</h3>
+          <h3>Transaction Plan (Awaiting Confirmation)</h3>
           <p>
-            <strong>Действие:</strong> {pendingPlan.title}
+            <strong>Action:</strong> {pendingPlan.title}
           </p>
           <p>{pendingPlan.description}</p>
           <ul className="plan-details">
             <li>
-              <strong>Контракт (to):</strong> <code>{pendingPlan.to}</code>
+              <strong>Target Contract (to):</strong> <code>{pendingPlan.to}</code>
             </li>
             <li>
               <strong>Native Value:</strong> {formatEthBalance(pendingPlan.value)} ETH
             </li>
             <li>
-              <strong>Комиссия оператора:</strong> {(pendingPlan.expectedFeeBps / 100).toFixed(2)}%
+              <strong>Owner Fee:</strong> {(pendingPlan.expectedFeeBps / 100).toFixed(2)}%
             </li>
           </ul>
           <div className="row">
@@ -534,14 +585,14 @@ export function App() {
               disabled={busy}
               onClick={handleConfirmAndSign}
             >
-              {busy ? 'Подпись и отправка...' : 'Подтвердить и подписать в кошельке'}
+              {busy ? 'Signing & Sending...' : 'Confirm & Sign in Wallet'}
             </button>
             <button
               className="btn btn-secondary"
               disabled={busy}
               onClick={() => setPendingPlan(null)}
             >
-              Отмена
+              Cancel
             </button>
           </div>
         </section>
