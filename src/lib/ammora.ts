@@ -101,8 +101,16 @@ function normalizeDecimals(raw: unknown): number {
   return num;
 }
 
-function findAddressDeep(obj: unknown, keysPattern: RegExp, depth = 0): Address | null {
+function findAddressDeep(
+  obj: unknown,
+  keysPattern: RegExp,
+  depth = 0,
+  visited = new WeakSet<object>()
+): Address | null {
   if (!obj || typeof obj !== 'object' || depth > 5) return null;
+  if (visited.has(obj)) return null;
+  visited.add(obj);
+
   const record = obj as Record<string, unknown>;
 
   for (const [k, v] of Object.entries(record)) {
@@ -114,12 +122,24 @@ function findAddressDeep(obj: unknown, keysPattern: RegExp, depth = 0): Address 
 
   for (const v of Object.values(record)) {
     if (v && typeof v === 'object') {
-      const nested = findAddressDeep(v, keysPattern, depth + 1);
+      const nested = findAddressDeep(v, keysPattern, depth + 1, visited);
       if (nested) return nested;
     }
   }
 
   return null;
+}
+
+function findGiwaDeploymentObject(sdkAny: Record<string, any>): {
+  name: string;
+  obj: any;
+} {
+  for (const [key, value] of Object.entries(sdkAny)) {
+    if (/giwa/i.test(key) && value && typeof value === 'object') {
+      return { name: key, obj: value };
+    }
+  }
+  return { name: 'none', obj: null };
 }
 
 export const publicClient = createPublicClient({
@@ -171,25 +191,8 @@ export async function switchToGiwaSepolia(): Promise<void> {
 
 export function inspectAmmoraDeployment(): DeploymentSummary {
   const sdkAny = AmmoraSDK as Record<string, any>;
-
-  const candidateNames = [
-    'giwaSepoliaAutoRouteDeployment',
-    'giwaSepoliaAutoRoute',
-    'giwaSepoliaPermissionless',
-    'GIWA_SEPOLIA_AUTO_ROUTE_DEPLOYMENT',
-    'GIWA_SEPOLIA_DEPLOYMENT',
-  ];
-
-  let activeDeployment: any = null;
-  let deploymentSourceName = 'none';
-
-  for (const name of candidateNames) {
-    if (sdkAny[name] && typeof sdkAny[name] === 'object') {
-      activeDeployment = sdkAny[name];
-      deploymentSourceName = name;
-      break;
-    }
-  }
+  const { name: deploymentSourceName, obj: activeDeployment } =
+    findGiwaDeploymentObject(sdkAny);
 
   const registryAddress =
     findAddressDeep(activeDeployment, /registry/i) ||
@@ -197,8 +200,8 @@ export function inspectAmmoraDeployment(): DeploymentSummary {
     ZERO_ADDRESS;
 
   const launchFactoryAddress =
-    findAddressDeep(activeDeployment, /launchFactory|factory/i) ||
-    findAddressDeep(sdkAny, /giwa.*factory|factory.*giwa/i) ||
+    findAddressDeep(activeDeployment, /launchFactory|factory|launchpad/i) ||
+    findAddressDeep(sdkAny, /giwa.*factory|factory.*giwa|giwa.*launchpad/i) ||
     ZERO_ADDRESS;
 
   const wethAddress =
@@ -276,7 +279,6 @@ export async function planRegisterConfig(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Config({
         chainId: GIWA_CHAIN_ID,
-        deployment: sdkAny[deployment.deploymentSourceName],
         owner: params.owner,
         partnerFeeRecipient: params.partnerFeeRecipient,
         partnerLpRecipient: params.partnerLpRecipient,
@@ -347,7 +349,6 @@ export async function planCreateLaunch(params: {
     try {
       const built = await sdkAny.buildCreateAmmoraV4Launch({
         chainId: GIWA_CHAIN_ID,
-        deployment: sdkAny[deployment.deploymentSourceName],
         creator: params.creator,
         configId: parsedConfigId,
         name: params.name.trim(),
@@ -523,12 +524,6 @@ export async function executeConfirmedTx(
   account: Address,
   plan: TxPlan
 ): Promise<{ hash: Hash; status: 'success' | 'reverted' }> {
-  if (plan.to === ZERO_ADDRESS) {
-    throw new Error(
-      'Target contract address was not found in SDK deployment exports for GIWA Sepolia.'
-    );
-  }
-
   const walletClient = getWalletClient();
 
   const hash = await walletClient.sendTransaction({
